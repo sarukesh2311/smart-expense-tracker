@@ -72,6 +72,7 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(Boolean(getStoredToken()));
   const [isLoading, setIsLoading] = useState(Boolean(getStoredToken()));
   const [apiError, setApiError] = useState('');
+  const [modalError, setModalError] = useState('');
 
   const [transactions, setTransactions] = useState([]);
   const [rawBudgets, setRawBudgets] = useState([]);
@@ -177,13 +178,25 @@ function App() {
   }, [transactions]);
 
   // --- Transactions Handlers ---
+  const handleApiError = (err, inModal = false) => {
+    if (err.status === 401) {
+      handleLogout();
+      return;
+    }
+    const msg = err.message || 'Unable to reach the backend server. Make sure backend is running on port 5000.';
+    if (inModal) setModalError(msg);
+    else setApiError(msg);
+  };
+
   const handleOpenAddTx = () => {
     setEditingTransaction(null);
+    setModalError('');
     setIsTxModalOpen(true);
   };
 
   const handleEditTx = (tx) => {
     setEditingTransaction(tx);
+    setModalError('');
     setIsTxModalOpen(true);
   };
 
@@ -192,11 +205,12 @@ function App() {
       await deleteTransactionApi(id);
       setTransactions((prev) => prev.filter((t) => t.id !== id));
     } catch (err) {
-      setApiError(err.message);
+      handleApiError(err);
     }
   };
 
   const handleSaveTx = async (txData) => {
+    setModalError('');
     try {
       if (editingTransaction) {
         const res = await updateTransactionApi(editingTransaction.id, txData);
@@ -209,18 +223,20 @@ function App() {
       }
       setIsTxModalOpen(false);
     } catch (err) {
-      setApiError(err.message);
+      handleApiError(err, true);
     }
   };
 
   // --- Budget Handlers ---
   const handleOpenAddBudget = () => {
     setEditingBudget(null);
+    setModalError('');
     setIsBudgetModalOpen(true);
   };
 
   const handleEditBudget = (budget) => {
     setEditingBudget(budget);
+    setModalError('');
     setIsBudgetModalOpen(true);
   };
 
@@ -229,11 +245,12 @@ function App() {
       await deleteBudgetApi(id);
       setRawBudgets((prev) => prev.filter((b) => b.id !== id));
     } catch (err) {
-      setApiError(err.message);
+      handleApiError(err);
     }
   };
 
   const handleSaveBudget = async (budgetData) => {
+    setModalError('');
     try {
       if (editingBudget) {
         const res = await updateBudgetApi(editingBudget.id, {
@@ -249,18 +266,20 @@ function App() {
       }
       setIsBudgetModalOpen(false);
     } catch (err) {
-      setApiError(err.message);
+      handleApiError(err, true);
     }
   };
 
   // --- Savings Goal Handlers ---
   const handleOpenCreateGoal = () => {
     setEditingGoal(null);
+    setModalError('');
     setIsGoalModalOpen(true);
   };
 
   const handleEditGoal = (goal) => {
     setEditingGoal(goal);
+    setModalError('');
     setIsGoalModalOpen(true);
   };
 
@@ -269,11 +288,12 @@ function App() {
       await deleteSavingsGoalApi(id);
       setSavingsGoals((prev) => prev.filter((g) => g.id !== id));
     } catch (err) {
-      setApiError(err.message);
+      handleApiError(err);
     }
   };
 
   const handleSaveGoal = async (goalData) => {
+    setModalError('');
     try {
       if (editingGoal) {
         const res = await updateSavingsGoalApi(editingGoal.id, goalData);
@@ -286,7 +306,7 @@ function App() {
       }
       setIsGoalModalOpen(false);
     } catch (err) {
-      setApiError(err.message);
+      handleApiError(err, true);
     }
   };
 
@@ -428,42 +448,57 @@ function App() {
       {/* Transaction Modal (Add / Edit) */}
       <Modal
         isOpen={isTxModalOpen}
-        onClose={() => setIsTxModalOpen(false)}
+        onClose={() => { setIsTxModalOpen(false); setModalError(''); }}
         title={editingTransaction ? 'Edit Transaction' : 'Record New Transaction'}
         subtitle="Manage cashflow inflows and outflows"
       >
+        {modalError && (
+          <div style={{ background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', padding: '10px 12px', borderRadius: '8px', marginBottom: '12px', fontSize: '0.88rem' }}>
+            {modalError}
+          </div>
+        )}
         <TransactionForm
           initialData={editingTransaction}
           onSubmit={handleSaveTx}
-          onCancel={() => setIsTxModalOpen(false)}
+          onCancel={() => { setIsTxModalOpen(false); setModalError(''); }}
         />
       </Modal>
 
       {/* Budget Modal (Add / Edit) */}
       <Modal
         isOpen={isBudgetModalOpen}
-        onClose={() => setIsBudgetModalOpen(false)}
+        onClose={() => { setIsBudgetModalOpen(false); setModalError(''); }}
         title={editingBudget ? 'Edit Category Budget' : 'Set Category Spending Limit'}
         subtitle="Stay disciplined and monitor limits"
       >
+        {modalError && (
+          <div style={{ background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', padding: '10px 12px', borderRadius: '8px', marginBottom: '12px', fontSize: '0.88rem' }}>
+            {modalError}
+          </div>
+        )}
         <BudgetForm
           initialData={editingBudget}
           onSubmit={handleSaveBudget}
-          onCancel={() => setIsBudgetModalOpen(false)}
+          onCancel={() => { setIsBudgetModalOpen(false); setModalError(''); }}
         />
       </Modal>
 
       {/* Savings Goal Modal (Create / Edit) */}
       <Modal
         isOpen={isGoalModalOpen}
-        onClose={() => setIsGoalModalOpen(false)}
+        onClose={() => { setIsGoalModalOpen(false); setModalError(''); }}
         title={editingGoal ? 'Edit Savings Goal' : 'Create New Savings Milestone'}
         subtitle="Set target amount and completion deadline"
       >
+        {modalError && (
+          <div style={{ background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.35)', color: '#fca5a5', padding: '10px 12px', borderRadius: '8px', marginBottom: '12px', fontSize: '0.88rem' }}>
+            {modalError}
+          </div>
+        )}
         <SavingsGoalForm
           initialData={editingGoal}
           onSubmit={handleSaveGoal}
-          onCancel={() => setIsGoalModalOpen(false)}
+          onCancel={() => { setIsGoalModalOpen(false); setModalError(''); }}
         />
       </Modal>
     </div>
