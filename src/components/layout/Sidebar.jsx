@@ -8,7 +8,8 @@ import {
   Settings,
   X,
   CreditCard,
-  ChevronRight
+  ChevronRight,
+  LogOut
 } from 'lucide-react';
 
 const navItems = [
@@ -20,7 +21,7 @@ const navItems = [
   { id: 'settings', label: 'Settings', icon: Settings }
 ];
 
-const Sidebar = ({ activePage, setActivePage, isMobileOpen, setIsMobileOpen, userProfile }) => {
+const Sidebar = ({ activePage, setActivePage, isMobileOpen, setIsMobileOpen, userProfile, onLogout }) => {
   return (
     <>
       {/* Mobile Backdrop */}
@@ -85,6 +86,23 @@ const Sidebar = ({ activePage, setActivePage, isMobileOpen, setIsMobileOpen, use
               <span className="user-name">{userProfile?.name || 'Alex Morgan'}</span>
               <span className="user-email">{userProfile?.email || 'alex@fintech.io'}</span>
             </div>
+            {onLogout && (
+              <button
+                onClick={onLogout}
+                title="Sign out"
+                aria-label="Sign out"
+                style={{
+                  marginLeft: 'auto',
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#94a3b8',
+                  cursor: 'pointer',
+                  padding: '6px'
+                }}
+              >
+                <LogOut size={17} />
+              </button>
+            )}
           </div>
         </div>
       </aside>

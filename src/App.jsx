@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Sidebar from './components/layout/Sidebar';
 import Header from './components/layout/Header';
 import Modal from './components/common/Modal';
@@ -9,30 +9,73 @@ import Budgets from './pages/Budgets';
 import Analytics from './pages/Analytics';
 import SavingsGoals from './pages/SavingsGoals';
 import Settings from './pages/Settings';
+import Auth from './pages/Auth';
 
 import TransactionForm from './components/transactions/TransactionForm';
 import BudgetForm from './components/budgets/BudgetForm';
 import SavingsGoalForm from './components/savings/SavingsGoalForm';
 
+import { initialMonthlyTrend, initialUserProfile } from './data/mockData';
 import {
-  initialTransactions,
-  initialBudgets,
-  initialSavingsGoals,
-  initialMonthlyTrend,
-  initialUserProfile
-} from './data/mockData';
+  getStoredToken,
+  setStoredToken,
+  fetchCurrentUser,
+  fetchTransactions,
+  createTransactionApi,
+  updateTransactionApi,
+  deleteTransactionApi,
+  fetchBudgets,
+  createBudgetApi,
+  updateBudgetApi,
+  deleteBudgetApi,
+  fetchSavingsGoals,
+  createSavingsGoalApi,
+  updateSavingsGoalApi,
+  deleteSavingsGoalApi
+} from './services/api';
+
+const mapTransactionFromApi = (tx) => ({
+  id: tx.id,
+  name: tx.title,
+  amount: Number(tx.amount),
+  type: tx.type,
+  category: tx.category,
+  date: tx.transaction_date,
+  description: tx.description || ''
+});
+
+const mapBudgetFromApi = (b) => ({
+  id: b.id,
+  category: b.category,
+  total: Number(b.amount),
+  month: b.month,
+  year: b.year,
+  period: 'Monthly'
+});
+
+const mapGoalFromApi = (g) => ({
+  id: g.id,
+  title: g.title,
+  target: Number(g.target_amount),
+  current: Number(g.current_amount),
+  deadline: g.deadline,
+  category: 'Savings'
+});
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function App() {
-  // Navigation State
   const [activePage, setActivePage] = useState('dashboard');
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState('November 2026');
+  const [selectedMonth, setSelectedMonth] = useState('December 2026');
 
-  // Application Data States (Frontend demo state)
-  const [transactions, setTransactions] = useState(initialTransactions);
-  const [budgets, setBudgets] = useState(initialBudgets);
-  const [savingsGoals, setSavingsGoals] = useState(initialSavingsGoals);
-  const [monthlyTrend, setMonthlyTrend] = useState(initialMonthlyTrend);
+  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(getStoredToken()));
+  const [isLoading, setIsLoading] = useState(Boolean(getStoredToken()));
+  const [apiError, setApiError] = useState('');
+
+  const [transactions, setTransactions] = useState([]);
+  const [rawBudgets, setRawBudgets] = useState([]);
+  const [savingsGoals, setSavingsGoals] = useState([]);
   const [userProfile, setUserProfile] = useState(initialUserProfile);
 
   // Modal States
@@ -45,6 +88,94 @@ function App() {
   const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState(null);
 
+  const loadDashboardData = async () => {
+    setIsLoading(true);
+    setApiError('');
+    try {
+      const [meRes, txRes, bRes, gRes] = await Promise.all([
+        fetchCurrentUser(),
+        fetchTransactions(),
+        fetchBudgets(),
+        fetchSavingsGoals()
+      ]);
+
+      if (meRes?.data) {
+        setUserProfile((prev) => ({
+          ...prev,
+          name: meRes.data.name,
+          email: meRes.data.email
+        }));
+      }
+      setTransactions((txRes.data || []).map(mapTransactionFromApi));
+      setRawBudgets((bRes.data || []).map(mapBudgetFromApi));
+      setSavingsGoals((gRes.data || []).map(mapGoalFromApi));
+      setIsAuthenticated(true);
+    } catch (err) {
+      if (err.status === 401) {
+        setStoredToken(null);
+        setIsAuthenticated(false);
+      } else {
+        setApiError(err.message || 'Failed to load data from server');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (getStoredToken()) {
+      loadDashboardData();
+    }
+  }, []);
+
+  const handleAuthSuccess = (user) => {
+    if (user) {
+      setUserProfile((prev) => ({ ...prev, name: user.name, email: user.email }));
+    }
+    setIsAuthenticated(true);
+    loadDashboardData();
+  };
+
+  const handleLogout = () => {
+    setStoredToken(null);
+    setIsAuthenticated(false);
+    setTransactions([]);
+    setRawBudgets([]);
+    setSavingsGoals([]);
+  };
+
+  // Compute budget spent dynamically from expense transactions
+  const budgets = useMemo(() => {
+    return rawBudgets.map((b) => {
+      const spent = transactions
+        .filter((t) => t.type === 'expense' && t.category === b.category)
+        .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+      return { ...b, spent };
+    });
+  }, [rawBudgets, transactions]);
+
+  // Compute monthly trend from transactions, falling back to baseline if empty
+  const monthlyTrend = useMemo(() => {
+    if (transactions.length === 0) return initialMonthlyTrend;
+
+    const grouped = new Map();
+    transactions.forEach((t) => {
+      const d = new Date(t.date);
+      if (Number.isNaN(d.getTime())) return;
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = MONTH_NAMES[d.getMonth()];
+      if (!grouped.has(key)) {
+        grouped.set(key, { key, month: label, income: 0, expense: 0 });
+      }
+      const entry = grouped.get(key);
+      if (t.type === 'income') entry.income += Number(t.amount || 0);
+      else entry.expense += Number(t.amount || 0);
+    });
+
+    const sorted = Array.from(grouped.values()).sort((a, b) => a.key.localeCompare(b.key));
+    return sorted.length > 0 ? sorted : initialMonthlyTrend;
+  }, [transactions]);
+
   // --- Transactions Handlers ---
   const handleOpenAddTx = () => {
     setEditingTransaction(null);
@@ -56,32 +187,30 @@ function App() {
     setIsTxModalOpen(true);
   };
 
-  const handleDeleteTx = (id) => {
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+  const handleDeleteTx = async (id) => {
+    try {
+      await deleteTransactionApi(id);
+      setTransactions((prev) => prev.filter((t) => t.id !== id));
+    } catch (err) {
+      setApiError(err.message);
+    }
   };
 
-  const handleSaveTx = (txData) => {
-    if (editingTransaction) {
-      setTransactions((prev) =>
-        prev.map((t) => (t.id === editingTransaction.id ? { ...txData, id: t.id } : t))
-      );
-    } else {
-      const newTx = {
-        ...txData,
-        id: `tx-${Date.now()}`
-      };
-      setTransactions((prev) => [newTx, ...prev]);
-
-      // If it's an expense, update corresponding budget category spent
-      if (txData.type === 'expense') {
-        setBudgets((prevBudgets) =>
-          prevBudgets.map((b) =>
-            b.category === txData.category ? { ...b, spent: b.spent + txData.amount } : b
-          )
-        );
+  const handleSaveTx = async (txData) => {
+    try {
+      if (editingTransaction) {
+        const res = await updateTransactionApi(editingTransaction.id, txData);
+        const updated = mapTransactionFromApi(res.data);
+        setTransactions((prev) => prev.map((t) => (t.id === editingTransaction.id ? updated : t)));
+      } else {
+        const res = await createTransactionApi(txData);
+        const created = mapTransactionFromApi(res.data);
+        setTransactions((prev) => [created, ...prev]);
       }
+      setIsTxModalOpen(false);
+    } catch (err) {
+      setApiError(err.message);
     }
-    setIsTxModalOpen(false);
   };
 
   // --- Budget Handlers ---
@@ -95,23 +224,33 @@ function App() {
     setIsBudgetModalOpen(true);
   };
 
-  const handleDeleteBudget = (id) => {
-    setBudgets((prev) => prev.filter((b) => b.id !== id));
+  const handleDeleteBudget = async (id) => {
+    try {
+      await deleteBudgetApi(id);
+      setRawBudgets((prev) => prev.filter((b) => b.id !== id));
+    } catch (err) {
+      setApiError(err.message);
+    }
   };
 
-  const handleSaveBudget = (budgetData) => {
-    if (editingBudget) {
-      setBudgets((prev) =>
-        prev.map((b) => (b.id === editingBudget.id ? { ...budgetData, id: b.id } : b))
-      );
-    } else {
-      const newBudget = {
-        ...budgetData,
-        id: `b-${Date.now()}`
-      };
-      setBudgets((prev) => [...prev, newBudget]);
+  const handleSaveBudget = async (budgetData) => {
+    try {
+      if (editingBudget) {
+        const res = await updateBudgetApi(editingBudget.id, {
+          ...editingBudget,
+          ...budgetData
+        });
+        const updated = mapBudgetFromApi(res.data);
+        setRawBudgets((prev) => prev.map((b) => (b.id === editingBudget.id ? updated : b)));
+      } else {
+        const res = await createBudgetApi(budgetData);
+        const created = mapBudgetFromApi(res.data);
+        setRawBudgets((prev) => [...prev, created]);
+      }
+      setIsBudgetModalOpen(false);
+    } catch (err) {
+      setApiError(err.message);
     }
-    setIsBudgetModalOpen(false);
   };
 
   // --- Savings Goal Handlers ---
@@ -125,54 +264,64 @@ function App() {
     setIsGoalModalOpen(true);
   };
 
-  const handleDeleteGoal = (id) => {
-    setSavingsGoals((prev) => prev.filter((g) => g.id !== id));
-  };
-
-  const handleSaveGoal = (goalData) => {
-    if (editingGoal) {
-      setSavingsGoals((prev) =>
-        prev.map((g) => (g.id === editingGoal.id ? { ...goalData, id: g.id } : g))
-      );
-    } else {
-      const newGoal = {
-        ...goalData,
-        id: `g-${Date.now()}`
-      };
-      setSavingsGoals((prev) => [...prev, newGoal]);
+  const handleDeleteGoal = async (id) => {
+    try {
+      await deleteSavingsGoalApi(id);
+      setSavingsGoals((prev) => prev.filter((g) => g.id !== id));
+    } catch (err) {
+      setApiError(err.message);
     }
-    setIsGoalModalOpen(false);
   };
 
-  const handleAddFundsToGoal = (goalId, amount) => {
-    setSavingsGoals((prev) =>
-      prev.map((g) =>
-        g.id === goalId ? { ...g, current: Math.min(g.current + amount, g.target * 1.5) } : g
-      )
-    );
+  const handleSaveGoal = async (goalData) => {
+    try {
+      if (editingGoal) {
+        const res = await updateSavingsGoalApi(editingGoal.id, goalData);
+        const updated = mapGoalFromApi(res.data);
+        setSavingsGoals((prev) => prev.map((g) => (g.id === editingGoal.id ? updated : g)));
+      } else {
+        const res = await createSavingsGoalApi(goalData);
+        const created = mapGoalFromApi(res.data);
+        setSavingsGoals((prev) => [...prev, created]);
+      }
+      setIsGoalModalOpen(false);
+    } catch (err) {
+      setApiError(err.message);
+    }
   };
 
-  // Reset Sample Data
+  const handleAddFundsToGoal = async (goalId, amount) => {
+    const goal = savingsGoals.find((g) => g.id === goalId);
+    if (!goal) return;
+    const nextAmount = Math.min(goal.current + amount, goal.target * 1.5);
+    try {
+      const res = await updateSavingsGoalApi(goalId, { ...goal, current: nextAmount });
+      const updated = mapGoalFromApi(res.data);
+      setSavingsGoals((prev) => prev.map((g) => (g.id === goalId ? updated : g)));
+    } catch (err) {
+      setApiError(err.message);
+    }
+  };
+
   const handleResetData = () => {
-    setTransactions(initialTransactions);
-    setBudgets(initialBudgets);
-    setSavingsGoals(initialSavingsGoals);
-    setMonthlyTrend(initialMonthlyTrend);
-    setUserProfile(initialUserProfile);
+    loadDashboardData();
   };
+
+  if (!isAuthenticated) {
+    return <Auth onAuthSuccess={handleAuthSuccess} />;
+  }
 
   return (
     <div className="app-container">
-      {/* Sidebar Navigation */}
       <Sidebar
         activePage={activePage}
         setActivePage={setActivePage}
         isMobileOpen={isMobileOpen}
         setIsMobileOpen={setIsMobileOpen}
         userProfile={userProfile}
+        onLogout={handleLogout}
       />
 
-      {/* Main Content Area */}
       <div className="main-wrapper">
         <Header
           activePage={activePage}
@@ -183,63 +332,95 @@ function App() {
         />
 
         <main className="main-content">
-          {activePage === 'dashboard' && (
-            <Dashboard
-              transactions={transactions}
-              budgets={budgets}
-              savingsGoals={savingsGoals}
-              monthlyTrend={monthlyTrend}
-              onOpenAddTransaction={handleOpenAddTx}
-              setActivePage={setActivePage}
-              currency={userProfile.currency}
-            />
+          {apiError && (
+            <div
+              style={{
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(239, 68, 68, 0.35)',
+                color: '#fca5a5',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                marginBottom: '16px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center'
+              }}
+            >
+              <span>{apiError}</span>
+              <button
+                onClick={() => setApiError('')}
+                style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer' }}
+              >
+                Dismiss
+              </button>
+            </div>
           )}
 
-          {activePage === 'transactions' && (
-            <Transactions
-              transactions={transactions}
-              onOpenAdd={handleOpenAddTx}
-              onEdit={handleEditTx}
-              onDelete={handleDeleteTx}
-              currency={userProfile.currency}
-            />
-          )}
+          {isLoading ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: '#94a3b8' }}>
+              Loading your financial data...
+            </div>
+          ) : (
+            <>
+              {activePage === 'dashboard' && (
+                <Dashboard
+                  transactions={transactions}
+                  budgets={budgets}
+                  savingsGoals={savingsGoals}
+                  monthlyTrend={monthlyTrend}
+                  onOpenAddTransaction={handleOpenAddTx}
+                  setActivePage={setActivePage}
+                  currency={userProfile.currency}
+                />
+              )}
 
-          {activePage === 'budgets' && (
-            <Budgets
-              budgets={budgets}
-              onOpenAddBudget={handleOpenAddBudget}
-              onEditBudget={handleEditBudget}
-              onDeleteBudget={handleDeleteBudget}
-              currency={userProfile.currency}
-            />
-          )}
+              {activePage === 'transactions' && (
+                <Transactions
+                  transactions={transactions}
+                  onOpenAdd={handleOpenAddTx}
+                  onEdit={handleEditTx}
+                  onDelete={handleDeleteTx}
+                  currency={userProfile.currency}
+                />
+              )}
 
-          {activePage === 'analytics' && (
-            <Analytics
-              transactions={transactions}
-              monthlyTrend={monthlyTrend}
-              currency={userProfile.currency}
-            />
-          )}
+              {activePage === 'budgets' && (
+                <Budgets
+                  budgets={budgets}
+                  onOpenAddBudget={handleOpenAddBudget}
+                  onEditBudget={handleEditBudget}
+                  onDeleteBudget={handleDeleteBudget}
+                  currency={userProfile.currency}
+                />
+              )}
 
-          {activePage === 'savings' && (
-            <SavingsGoals
-              savingsGoals={savingsGoals}
-              onOpenCreateGoal={handleOpenCreateGoal}
-              onEditGoal={handleEditGoal}
-              onDeleteGoal={handleDeleteGoal}
-              onAddFundsToGoal={handleAddFundsToGoal}
-              currency={userProfile.currency}
-            />
-          )}
+              {activePage === 'analytics' && (
+                <Analytics
+                  transactions={transactions}
+                  monthlyTrend={monthlyTrend}
+                  currency={userProfile.currency}
+                />
+              )}
 
-          {activePage === 'settings' && (
-            <Settings
-              userProfile={userProfile}
-              onUpdateProfile={setUserProfile}
-              onResetData={handleResetData}
-            />
+              {activePage === 'savings' && (
+                <SavingsGoals
+                  savingsGoals={savingsGoals}
+                  onOpenCreateGoal={handleOpenCreateGoal}
+                  onEditGoal={handleEditGoal}
+                  onDeleteGoal={handleDeleteGoal}
+                  onAddFundsToGoal={handleAddFundsToGoal}
+                  currency={userProfile.currency}
+                />
+              )}
+
+              {activePage === 'settings' && (
+                <Settings
+                  userProfile={userProfile}
+                  onUpdateProfile={setUserProfile}
+                  onResetData={handleResetData}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

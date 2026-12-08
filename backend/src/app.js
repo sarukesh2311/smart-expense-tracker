@@ -4,6 +4,9 @@ import { getRootInfo } from './controllers/healthController.js';
 import healthRoutes from './routes/healthRoutes.js';
 import dbTestRoutes from './routes/dbTestRoutes.js';
 import authRoutes from './routes/authRoutes.js';
+import transactionRoutes from './routes/transactionRoutes.js';
+import budgetRoutes from './routes/budgetRoutes.js';
+import savingsGoalRoutes from './routes/savingsGoalRoutes.js';
 import { notFoundHandler, errorHandler } from './middleware/errorMiddleware.js';
 
 const app = express();
@@ -36,6 +39,11 @@ app.get('/', getRootInfo);
 
 // Authentication API Routes (/api/auth/register, /api/auth/login, /api/auth/me)
 app.use('/api/auth', authRoutes);
+
+// Resource API Routes (Protected by JWT)
+app.use('/api/transactions', transactionRoutes);
+app.use('/api/budgets', budgetRoutes);
+app.use('/api/savings-goals', savingsGoalRoutes);
 
 // Health Check API Routes (GET /api/health)
 app.use('/api', healthRoutes);
